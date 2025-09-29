@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ACLS Live Assistant – Real‑Time Code Helper</title>
+  <meta name="description" content="Education-only ACLS live assistant. CPR timer, rhythm checks, med timers, and next-step guidance. Not a medical device." />
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <style>
+    :root{ --bg:#0f172a; --card:#0b1228; --border:#223047; --muted:#94a3b8; --text:#e5e7eb; --accent:#22d3ee; --good:#22c55e; --warn:#f59e0b; --bad:#ef4444 }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial;background:linear-gradient(180deg,#0b1024,#0f172a);color:var(--text)}
+    .container{max-width:1200px;margin:0 auto;padding:20px}
+    .grid{display:grid;gap:14px}
+    .two{grid-template-columns:360px 1fr}
+    @media (max-width:1000px){.two{grid-template-columns:1fr}}
+    .card{background:linear-gradient(180deg,#0b1228,#0e1729 60%,#0b1228);border:1px solid var(--border);border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:16px}
+    .title{font-weight:800;font-size:20px;letter-spacing:.2px}
+    .muted{color:var(--muted)}
+    label{display:block;margin:10px 0 6px;font-weight:600}
+    input,select,button,textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--card);color:var(--text)}
+    button{cursor:pointer;font-weight:700;background:linear-gradient(90deg,#0891b2,#06b6d4);border:none}
+    button.ghost{background:transparent;border:1px solid var(--border)}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);color:var(--muted);font-size:12px;margin:4px 6px 0 0}
+    .badge{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;background:#0b1228;border:1px solid var(--border)}
+    .ok{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+    .steps ol{padding-left:20px}
+    .steps li{margin:8px 0}
+    .small{font-size:12px}
+    .k{font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b1228;border:1px solid var(--border);border-radius:10px;padding:2px 8px}
+    .log{max-height:260px;overflow:auto;border:1px dashed #334155;border-radius:12px;padding:10px;background:#0a0f20}
+    .timeline{list-style:none;margin:0;padding:0}
+    .timeline li{margin:6px 0;padding:6px 8px;border-left:3px solid #334155}
+    .timer{font-variant-numeric:tabular-nums}
+    .hint{border:1px solid #334155;border-radius:12px;padding:10px;background:#0a1021}
+    /* modal */
+    .overlay{position:fixed;inset:0;background:rgba(2,6,23,.7);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:50}
+    .modal{width:min(560px,92vw);background:#0b1228;border:1px solid var(--border);border-radius:18px;box-shadow:0 20px 50px rgba(0,0,0,.5);padding:18px}
+    .options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+    .opt{padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:#0a1021;text-align:center;cursor:pointer;font-weight:700}
+    .opt:hover{outline:2px solid var(--accent)}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="card" style="position:sticky;top:0;z-index:10;backdrop-filter: blur(6px)">
+      <div class="row" style="align-items:center;justify-content:space-between">
+        <div>
+          <div class="title">ACLS Live Assistant</div>
+          <div class="muted small">Education-only. Mirrors AHA ACLS patterns. Verify with latest guidelines & your device’s energy chart.</div>
+        </div>
+        <div class="row">
+          <span class="badge">⌛ <span id="cycleName">Idle</span></span>
+          <span class="badge">⏱️ Cycle <span id="cycleNum">0</span> • <span class="timer" id="cycleTimer">00:00</span></span>
+          <span class="badge" title="Give epi early and then q3–5 min. Mid‑target used for countdown.">💉 Epi due <span class="timer" id="epiDue">—</span></span>
+          <span class="badge" title="300 mg after 3rd shock; 150 mg after a subsequent shock.">💊 Amio <span id="amioDue">—</span></span>
+          <span class="badge" title="HyperK/Severe acidosis/Na‑channel blocker toxicity: push bicarb. Reassess 10 min.">🧪 HCO₃⁻ <span class="timer" id="bicarbDue">—</span></span>
+          <span class="badge" title="HyperK with ECG changes or arrest: give calcium NOW; reassess 5–10 min.">🧲 Ca Gluconate <span class="timer" id="calDue">—</span></span>
+          <span class="badge" title="Shockable rhythm: next shock at next rhythm check or earlier if appropriate">⚡ Next shock <span class="timer" id="shockDue">—</span></span>
+          <span class="badge">⚡ Shocks: <span id="shockCount">0</span></span>
+        </div>
+      </div>
+    </header>
+
+    <div class="grid two">
+      <section class="card">
+        <div class="title">Live Code Controls</div>
+        <label>Scenario</label>
+        <select id="scenario">
+          <option value="arrest">Cardiac arrest (adult)</option>
+          <option value="brady">Symptomatic bradycardia</option>
+          <option value="tachy">Tachycardia with pulse</option>
+          <option value="postROSC">Post‑ROSC care</option>
+        </select>
+
+        <div class="row">
+          <button id="start">Start Live</button>
+          <button class="ghost" id="stop">Stop / Reset</button>
+        </div>
+
+        <div id="prompt" class="hint" style="margin-top:10px;display:none"></div>
+        <div id="inputs" style="margin-top:10px"></div>
+        <div class="row" style="margin-top:12px">
+          <button id="submit" style="display:none">Submit</button>
+          <button class="ghost" id="skip" style="display:none">Skip</button>
+        </div>
+
+        <hr style="border-color:#1f2937;margin:14px 0">
+        <div class="row">
+          <button id="btnCPR">Start/Restart 2‑min CPR (↵)</button>
+          <button id="btnRhythm">Rhythm check (R)</button>
+          <button id="btnShock">Shock delivered (S)</button>
+          <button id="btnEpi">Give Epinephrine 1 mg (E)</button>
+          <button id="btnAmio">Give Amiodarone (A)</button>
+          <button class="ghost" id="btnBicarb">Give Sodium Bicarb (B)</button>
+          <button class="ghost" id="btnCalcium">Give Calcium Gluconate (C)</button>
+          <button class="ghost" id="btnROSC">Mark ROSC (O)</button>
+        </div>
+
+        <div class="row" style="margin-top:10px">
+          <button class="ghost" id="metStart">CPR metronome 110 bpm</button>
+          <button class="ghost" id="metStop">Stop metronome</button>
+        </div>
+
+        <p class="small muted" style="margin-top:8px">Shortcuts: <span class="k">Enter</span> CPR • <span class="k">R</span> Rhythm • <span class="k">S</span> Shock • <span class="k">E</span> Epi • <span class="k">A</span> Amio • <span class="k">B</span> Bicarb • <span class="k">C</span> Calcium • <span class="k">P</span> Pause • <span class="k">O</span> ROSC</p>
+      </section>
+
+      <section class="card">
+        <div class="title">Next Best Actions</div>
+        <div id="recs" class="steps" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:10px">
+          <span class="pill">Biphasic defib: start 200 J → escalate</span>
+          <span class="pill">Epi 1 mg IV/IO q3–5 min</span>
+          <span class="pill">Amio 300 mg, then 150 mg</span>
+          <span class="pill">Mag 1–2 g for torsades</span>
+        </div>
+
+        <div style="margin-top:14px" class="grid" >
+          <div class="card">
+            <div class="title">Live Log</div>
+            <div class="log"><ul id="log" class="timeline"></ul></div>
+          </div>
+          <div class="card">
+            <div class="title">Vitals & Monitor</div>
+            <div class="row">
+              <div style="flex:1"><label>HR</label><input id="vHR" placeholder="bpm"></div>
+              <div style="flex:1"><label>SBP</label><input id="vSBP" placeholder="mmHg"></div>
+              <div style="flex:1"><label>SpO₂</label><input id="vSpO2" placeholder="%"></div>
+              <div style="flex:1"><label>ETCO₂</label><input id="vETCO2" placeholder="mmHg"></div>
+            </div>
+            <div class="row">
+              <div style="flex:1"><label>Rhythm</label>
+                <select id="vRhythm">
+                  <option value="vfvt">VF/pVT</option>
+                  <option value="pea">PEA</option>
+                  <option value="asystole">Asystole</option>
+                  <option value="supravent">SVT (narrow reg)</option>
+                  <option value="afib">AF (narrow irreg)</option>
+                  <option value="wider">VT (wide reg)</option>
+                  <option value="widei">Wide irregular</option>
+                </select>
+              </div>
+              <div style="flex:1"><label>Pulse present?</label>
+                <select id="vPulse"><option value="no">No</option><option value="yes">Yes</option></select>
+              </div>
+            </div>
+            <div class="row"><button class="ghost" id="applyVitals">Update monitor</button></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="title">H’s & T’s checklist</div>
+          <div id="hts" class="row small"></div>
+        </div>
+
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:12px">
+      <div class="title">Reference (adult quick list)</div>
+      <div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+        <div class="small">
+          <b>Arrest (VF/pVT)</b>
+          <ul>
+            <li>Defib biphasic: 200 J → 300–360 J (device‑specific)</li>
+            <li>Epinephrine: <b>1 mg IV/IO q3–5 min</b></li>
+            <li>Amiodarone: <b>300 mg IV/IO</b>, then <b>150 mg</b> once</li>
+            <li>Lidocaine alt: 1–1.5 mg/kg → 0.5–0.75 mg/kg (max 3 mg/kg)</li>
+            <li>Magnesium (torsades): <b>1–2 g IV</b> over 5–20 min</li>
+          </ul>
+        </div>
+        <div class="small">
+          <b>Bradycardia</b>
+          <ul>
+            <li>Atropine: <b>1 mg IV q3–5 min</b> (max 3 mg)</li>
+            <li>TCP if ineffective</li>
+            <li>Dopamine: 5–20 mcg/kg/min</li>
+            <li>Epinephrine: 2–10 mcg/min</li>
+          </ul>
+          <b>Tachy (with pulse)</b>
+          <ul>
+            <li>Unstable → <b>synchronized cardioversion</b></li>
+            <li>Adenosine: 6 mg → 12 mg (regular, narrow)</li>
+          </ul>
+        </div>
+        <div class="small">
+          <b>Hyperkalemia / Toxin / Acidosis – Best timing</b>
+          <ul>
+            <li><b>Calcium gluconate</b>: give <i>immediately</i> when hyperkalemia is suspected in arrest or when ECG changes (peaked T, wide QRS) are present; repeat in 5–10 min if changes persist.</li>
+            <li><b>Sodium bicarbonate</b>: give early when <i>hyperK + acidosis</i>, TCA/Na‑channel blocker toxicity, or prolonged arrest; reassess ~10 min after dose.</li>
+          </ul>
+          <b>Post‑ROSC</b>
+          <ul>
+            <li>SpO₂ 92–98%; ETCO₂ 35–45 mmHg</li>
+            <li>SBP ≥ 90 or MAP ≥ 65 (fluids/pressors)</li>
+            <li>12‑lead; treat occlusion; avoid fever</li>
+          </ul>
+        </div>
+      </div>
+      <div class="muted small">For training and recall—not a medical device.</div>
+    </section>
+  </div>
+
+  <!-- Rhythm & Pulse Quick‑Pick Modal -->
+  <div id="overlay" class="overlay">
+    <div class="modal">
+      <div class="title">Rhythm & Pulse Check</div>
+      <div class="small muted">Pick the best current match. This prompt does not stop the CPR timer; cycles continue.</div>
+      <label style="margin-top:8px">Rhythm</label>
+      <div class="options">
+        <div class="opt" data-r="vfvt">VF/pVT</div>
+        <div class="opt" data-r="pea">PEA</div>
+        <div class="opt" data-r="asystole">Asystole</div>
+      </div>
+      <label style="margin-top:8px">Pulse</label>
+      <div class="options">
+        <div class="opt" data-p="yes">Pulse present</div>
+        <div class="opt" data-p="no">No pulse</div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button id="modalSubmit">Apply</button>
+        <button class="ghost" id="modalClose">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('service-worker.js').catch(()=>{});
+      });
+    }
+  </script>
+  <script>
+    // ===== Utilities =====
+    const el = id => document.getElementById(id);
+    const html = (n,s)=>n.innerHTML=s;
+    const now = ()=>new Date();
+    const pad = n=>String(n).padStart(2,'0');
+    const fmt = t=>`${pad(Math.floor(t/60))}:${pad(Math.floor(t%60))}`;
+    const logEl = el('log');
+    function log(msg){ const li = document.createElement('li'); li.innerHTML = `<span class="small muted">${now().toLocaleTimeString()}</span> — ${msg}`; logEl.prepend(li); }
+    function secsUntil(date){ if(!date) return null; const s = Math.floor((date - now())/1000); return s<0? 0 : s; }
+
+    // ===== State =====
+    const state = {
+      running:false, scenario:'arrest', cycle:0, cycleTimer:0, timerHandle:null, paused:false,
+      shocks:0, lastEpiAt:null, amio300:false, amio150:false,
+      lastBicarbAt:null, lastCalAt:null, calRecheckAt:null, bicarbRecheckAt:null,
+      rhythm:'vfvt', pulse:false,
+      vitals:{HR:null,SBP:null,SpO2:null,ETCO2:null}, hts:{},
+      modal:{rhythm:null,pulse:null}
+    };
+
+    const epiIntervalMin = 4; // mid of q3–5 window
+
+    // ===== H's & T's UI =====
+    const htsList = [ 'Hypovolemia','Hypoxia','Hydrogen ion (acidosis)','Hypo/Hyperkalemia','Hypothermia', 'Tension pneumothorax','Tamponade','Toxins','Thrombosis (pulmonary)','Thrombosis (coronary)' ];
+    function renderHTs(){
+      const wrap = el('hts');
+      wrap.innerHTML = htsList.map(x=>`<label class="pill"><input type="checkbox" data-hts="${x}"> ${x}</label>`).join('');
+      wrap.addEventListener('change', (e)=>{ if(e.target && e.target.dataset.hts){ state.hts[e.target.dataset.hts] = e.target.checked; setHeader(); renderRecs(); } });
+    }
+    renderHTs();
+
+    // ===== UI Binding =====
+    el('scenario').addEventListener('change', e=> { state.scenario = e.target.value; setHeader(); renderRecs(); });
+
+    function setHeader(){
+      el('cycleNum').textContent = state.cycle;
+      el('cycleTimer').textContent = fmt(state.cycleTimer);
+      el('shockCount').textContent = state.shocks;
+      el('cycleName').textContent = state.running? 'CPR cycle' : 'Idle';
+
+      // EPI due
+      const epiDueSec = state.lastEpiAt? Math.max(0, epiIntervalMin*60 - Math.floor((now() - state.lastEpiAt)/1000)) : null;
+      el('epiDue').textContent = (state.scenario==='arrest')? (epiDueSec==null? '—' : (epiDueSec===0? 'now' : `in ${fmt(epiDueSec)}`)) : '—';
+
+      // Shock due
+      let shockTxt = '—';
+      if(state.scenario==='arrest' && state.rhythm==='vfvt'){
+        shockTxt = (!state.running && state.shocks===0)? 'now' : `in ${fmt(state.cycleTimer)}`;
+      }
+      el('shockDue').textContent = shockTxt;
+
+      // Amiodarone due
+      let amioTxt = '—';
+      if(state.scenario==='arrest' && state.rhythm==='vfvt'){
+        if(state.shocks>=3 && !state.amio300) amioTxt = 'now (300 mg)';
+        else if(state.amio300 && !state.amio150 && state.shocks>=4) amioTxt = 'now (150 mg)';
+        else if(!state.amio300) amioTxt = 'after shock #3';
+        else if(state.amio300 && !state.amio150) amioTxt = 'after next shock';
+      }
+      el('amioDue').textContent = amioTxt;
+
+      // Bicarb due
+      const hyperK = !!state.hts['Hypo/Hyperkalemia'];
+      const acidosis = !!state.hts['Hydrogen ion (acidosis)'];
+      const toxins = !!state.hts['Toxins'];
+      let bicarbTxt = '—';
+      if(hyperK || acidosis || toxins){
+        if(!state.lastBicarbAt) bicarbTxt = 'now';
+        else { if(!state.bicarbRecheckAt) state.bicarbRecheckAt = new Date(state.lastBicarbAt.getTime() + 10*60*1000); const s = secsUntil(state.bicarbRecheckAt); bicarbTxt = s===0? 'reassess now' : `reassess in ${fmt(s)}`; }
+      }
+      el('bicarbDue').textContent = bicarbTxt;
+
+      // Calcium due
+      let calTxt = '—';
+      if(hyperK){ if(!state.lastCalAt) calTxt = 'now'; else { if(!state.calRecheckAt) state.calRecheckAt = new Date(state.lastCalAt.getTime() + 5*60*1000); const s = secsUntil(state.calRecheckAt); calTxt = s===0? 'reassess now' : `reassess in ${fmt(s)}`; } }
+      el('calDue').textContent = calTxt;
+    }
+
+    function askPrompt(text, inputs=[]){
+      const p = el('prompt'); p.style.display = 'block'; p.innerHTML = `<b>⟲ ${text}</b>`;
+      const wrap = el('inputs');
+      const fields = inputs.map(f=>{ if(f.type==='select'){ const opts = f.options.map(o=>`<option value="${o.value}">${o.label}</option>`).join(''); return `<label>${f.label}</label><select id="${f.id}">${opts}</select>`; } else { return `<label>${f.label}</label><input id="${f.id}" placeholder="${f.placeholder||''}" />`; } }).join('');
+      wrap.innerHTML = fields || '<div class="small muted">No additional inputs.</div>';
+      el('submit').style.display = 'inline-block'; el('skip').style.display = 'inline-block';
+    }
+
+    function clearPrompt(){ el('prompt').style.display = 'none'; el('inputs').innerHTML = ''; el('submit').style.display = 'none'; el('skip').style.display = 'none'; }
+
+    // ===== Recommendations Engine =====
+    function recsArrest(){
+      const R = [];
+      const hyperK = !!state.hts['Hypo/Hyperkalemia'];
+      const acidosis = !!state.hts['Hydrogen ion (acidosis)'];
+      const toxins = !!state.hts['Toxins'];
+
+      if(state.rhythm==='vfvt'){
+        if(state.shocks===0){ R.push(`<b>Defibrillate now 200 J</b>, then immediate CPR for 2 min.`); }
+        else { R.push(`<b>Resume CPR</b>; prepare to defibrillate again (escalate). Rhythm check every 2 min.`); }
+
+        if(!state.lastEpiAt && state.shocks>=2){ R.push(`<b>Epinephrine 1 mg IV/IO now</b> (then q3–5 min).`); }
+        else if(state.lastEpiAt){ const sec = Math.max(0, epiIntervalMin*60 - Math.floor((now()-state.lastEpiAt)/1000)); R.push(`Next epinephrine window in ~<b>${fmt(sec)}</b>.`); }
+
+        if(!state.amio300 && state.shocks>=3){ R.push(`<b>Amiodarone 300 mg IV/IO</b> now (after 3rd shock).`); }
+        else if(state.amio300 && !state.amio150 && state.shocks>=4){ R.push(`Consider <b>amiodarone 150 mg</b> after subsequent shock.`); }
+        R.push(`Consider <b>magnesium 1–2 g IV</b> for torsades/polymorphic VT.`);
+      } else { // PEA/Asystole
+        R.push(`<b>High‑quality CPR</b> for 2 min; rhythm check q2 min.`);
+        if(!state.lastEpiAt){ R.push(`<b>Epinephrine 1 mg IV/IO now</b>; repeat q3–5 min.`); }
+        else { const sec = Math.max(0, epiIntervalMin*60 - Math.floor((now()-state.lastEpiAt)/1000)); R.push(`Next epinephrine window in ~<b>${fmt(sec)}</b>.`); }
+        R.push(`Focus on H’s & T’s; manage airway (SpO₂ 92–98%, ETCO₂ 35–45).`);
+      }
+
+      // Best-time cues
+      if(hyperK){ R.push(`<b>Best time: Calcium gluconate now</b> for suspected hyperK or ECG changes; repeat in 5–10 min if changes persist.`); }
+      if(acidosis || toxins || (hyperK && (state.vitals.ETCO2 && state.vitals.ETCO2<20))){ R.push(`<b>Best time: Sodium bicarbonate early</b> if hyperK + acidosis, TCA/Na‑channel blocker toxicity, or prolonged arrest. Reassess ~10 min.`); }
+
+      return R;
+    }
+
+    function recsBrady(){
+      const sbp = n(el('vSBP').value); const hr = n(el('vHR').value);
+      const unstable = (sbp && sbp<90) || (el('vPulse').value==='no');
+      const R = [`Monitor, IV access, 12‑lead if available.`];
+      if(unstable){ R.push(`<span class="bad">UNSTABLE</span>: <b>Atropine 1 mg IV</b> q3–5 min (max 3 mg) while preparing <b>TCP</b>.`); R.push(`If ineffective → <b>Dopamine 5–20 mcg/kg/min</b> or <b>Epinephrine 2–10 mcg/min</b>.`); }
+      else { R.push(`<span class="ok">Stable</span>: consider atropine if symptomatic; expert consult.`); }
+      return R;
+    }
+
+    function recsTachy(){
+      const q = el('vRhythm').value; const sbp = n(el('vSBP').value);
+      const unstable = sbp && sbp<90; const R = [`Assess ABCs; IV; 12‑lead; treat cause.`];
+      if(unstable){ R.push(`<span class="bad">UNSTABLE</span>: Immediate <b>synchronized cardioversion</b>.`); }
+      else if(q==='supravent'){ R.push(`Vagal → <b>Adenosine 6 mg</b> rapid IV push → <b>12 mg</b> if needed.`); }
+      else if(q==='wider'){ R.push(`Treat as VT: <b>Amiodarone 150 mg IV over 10 min</b> → infusion.`); }
+      else if(q==='widei'){ R.push(`<b>No adenosine</b> if AF with WPW suspected; consider amiodarone or cardioversion if unstable.`); }
+      else { R.push(`AF/flutter: rate control; anticoagulation per risk.`); }
+      return R;
+    }
+
+    function recsPostROSC(){
+      const s = n(el('vSBP').value); const spo2 = n(el('vSpO2').value); const et = n(el('vETCO2').value);
+      const R = [`Target SpO₂ 92–98% ${spo2?`(now ${spo2}%)`:''}; ETCO₂ 35–45 mmHg ${et?`(now ${et})`:''}.`];
+      if(s && s<90) R.push(`<b>Hypotension</b>: fluids 1–2 L as appropriate, then vasopressor (prefer <b>norepinephrine</b>) to MAP ≥ 65.`);
+      R.push(`12‑lead; treat occlusion; manage temp; glucose/electrolytes.`);
+      return R;
+    }
+
+    function renderRecs(){
+      let items=[]; if(state.scenario==='arrest') items = recsArrest(); if(state.scenario==='brady') items = recsBrady(); if(state.scenario==='tachy') items = recsTachy(); if(state.scenario==='postROSC') items = recsPostROSC();
+      html(el('recs'), `<ol>${items.map(x=>`<li>${x}</li>`).join('')}</ol>`);
+    }
+
+    // ===== Timers & Cycles (continuous) =====
+    function startCycle(){
+      state.running = true; state.cycle += 1; state.cycleTimer = 120; setHeader(); renderRecs();
+      log(`<b>CPR cycle ${state.cycle} started</b> (2 min)`);
+      tick();
+    }
+    function stopAll(){
+      state.running=false; state.cycle=0; state.cycleTimer=0; state.timerHandle&&clearInterval(state.timerHandle); state.timerHandle=null; state.paused=false;
+      state.shocks=0; state.lastEpiAt=null; state.amio300=false; state.amio150=false; state.rhythm='vfvt'; state.pulse=false; html(el('recs'),'');
+      html(logEl,''); state.lastBicarbAt=null; state.lastCalAt=null; state.calRecheckAt=null; state.bicarbRecheckAt=null; setHeader(); clearPrompt(); hideModal();
+      log('Reset.');
+    }
+    function pauseResume(){ state.paused=!state.paused; log(state.paused? 'Timer paused' : 'Timer resumed'); }
+
+    function tick(){
+      state.timerHandle&&clearInterval(state.timerHandle);
+      state.timerHandle = setInterval(()=>{
+        if(!state.running || state.paused) return;
+        state.cycleTimer = Math.max(0, state.cycleTimer-1); setHeader();
+        if(state.cycleTimer===110) speak('Two minutes of CPR started.');
+        if(state.cycleTimer===15) speak('Fifteen seconds to rhythm check.');
+        if(state.cycleTimer===0){
+          // CONTINUOUS: immediately roll into next cycle and open rhythm modal
+          speak('Rhythm check. Resume compressions.');
+          promptRhythmModal(); // non-blocking
+          state.cycle += 1; state.cycleTimer = 120; setHeader(); renderRecs();
+        }
+      },1000);
+    }
+
+    // ===== Audio (speech + metronome) =====
+    function speak(text){ try{ const u = new SpeechSynthesisUtterance(text); window.speechSynthesis.speak(u); }catch(e){} }
+    let metHandle=null; let audioCtx=null;
+    function metronomeStart(){ if(metHandle) return; if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)(); const bpm=110; const interval=60/bpm*1000; metHandle=setInterval(()=>{ const o=audioCtx.createOscillator(); const g=audioCtx.createGain(); o.type='square'; o.frequency.value=880; g.gain.value=.05; o.connect(g); g.connect(audioCtx.destination); o.start(); setTimeout(()=>{o.stop();},80); }, interval); log('Metronome started (110 bpm).'); }
+    function metronomeStop(){ if(metHandle){ clearInterval(metHandle); metHandle=null; log('Metronome stopped.'); } }
+
+    // ===== Actions =====
+    function deliverShock(){ state.shocks += 1; setHeader(); log(`<b>Shock ${state.shocks}</b> delivered (resume CPR immediately).`); speak('Shock delivered. Resume CPR.'); if(!state.running) startCycle(); else { state.cycleTimer = 120; } renderRecs(); }
+    function giveEpi(){ state.lastEpiAt = now(); setHeader(); log('<b>Epinephrine 1 mg IV/IO</b> given.'); speak('Epinephrine given.'); renderRecs(); }
+    function giveAmio(){ if(!state.amio300 && state.shocks>=3){ state.amio300=true; log('<b>Amiodarone 300 mg IV/IO</b> given.'); speak('Amiodarone three hundred given.'); }
+      else if(state.amio300 && !state.amio150){ state.amio150=true; log('<b>Amiodarone 150 mg IV/IO</b> given.'); speak('Amiodarone one fifty given.'); }
+      else { log('Amiodarone: 300 mg after 3rd shock; 150 mg after subsequent shock.'); }
+      setHeader(); renderRecs(); }
+    function giveBicarb(){ state.lastBicarbAt = now(); state.bicarbRecheckAt = new Date(state.lastBicarbAt.getTime() + 10*60*1000); log('<b>Sodium bicarbonate</b> given: <b>1 mEq/kg IV</b> (or 50 mEq) – hyperK/TCA/severe acidosis context.'); speak('Bicarbonate given.'); setHeader(); renderRecs(); }
+    function giveCalcium(){ state.lastCalAt = now(); state.calRecheckAt = new Date(state.lastCalAt.getTime() + 5*60*1000); log('<b>Calcium gluconate</b> given: <b>1–2 g IV</b> (10%) over 2–5 min; repeat 5–10 min if ECG changes persist.'); speak('Calcium given.'); setHeader(); renderRecs(); }
+
+    // ===== Prompt blocks =====
+    function promptInitial(){
+      if(state.scenario==='arrest'){
+        askPrompt('Confirm starting rhythm and pulse status.', [
+          {type:'select', id:'p_rhythm', label:'ECG rhythm', options:[ {value:'vfvt', label:'VF/pVT (shockable)'}, {value:'pea', label:'PEA (non‑shockable)'}, {value:'asystole', label:'Asystole (non‑shockable)'} ]},
+          {type:'select', id:'p_pulse', label:'Pulse present?', options:[{value:'no',label:'No'},{value:'yes',label:'Yes'}]},
+          {type:'text', id:'p_hr', label:'Heart rate', placeholder:'bpm'}, {type:'text', id:'p_sbp', label:'SBP', placeholder:'mmHg'}, {type:'text', id:'p_spo2', label:'SpO₂', placeholder:'%'}
+        ]);
+      } else if(state.scenario==='brady'){
+        askPrompt('Bradycardia intake.', [ {type:'text', id:'p_hr', label:'Heart rate', placeholder:'bpm'}, {type:'text', id:'p_sbp', label:'SBP', placeholder:'mmHg'}, {type:'select', id:'p_pulse', label:'Symptoms/Perfusion', options:[{value:'poor',label:'Poor (hypotension, altered, shock, chest pain)'},{value:'ok',label:'Adequate'}]} ]);
+      } else if(state.scenario==='tachy'){
+        askPrompt('Tachycardia intake.', [ {type:'select', id:'p_rhythm', label:'Pattern', options:[ {value:'supravent',label:'Regular narrow (SVT)'},{value:'afib',label:'Irregular narrow (AF)'},{value:'wider',label:'Wide regular (VT)'},{value:'widei',label:'Wide irregular'} ]}, {type:'text', id:'p_sbp', label:'SBP', placeholder:'mmHg'} ]);
+      } else {
+        askPrompt('Post‑ROSC intake.', [ {type:'text', id:'p_sbp', label:'SBP', placeholder:'mmHg'}, {type:'text', id:'p_spo2', label:'SpO₂', placeholder:'%'}, {type:'text', id:'p_et', label:'ETCO₂', placeholder:'mmHg'} ]);
+      }
+    }
+
+    function promptRhythmModal(){
+      const o = el('overlay'); o.style.display='flex'; state.modal.rhythm=null; state.modal.pulse=null;
+    }
+    function hideModal(){ el('overlay').style.display='none'; }
+
+    function applyPrompt(){
+      const prevRhythm = state.rhythm; const prevPulse = state.pulse;
+      const rSel = el('p_rhythm'); const pSel = el('p_pulse');
+      if(rSel) state.rhythm = rSel.value; if(pSel) state.pulse = (pSel.value==='yes');
+      const hr = n(el('p_hr')?.value); const sbp = n(el('p_sbp')?.value); const spo2 = n(el('p_spo2')?.value); const et = n(el('p_et')?.value);
+      if(hr) el('vHR').value = hr; if(sbp) el('vSBP').value = sbp; if(spo2) el('vSpO2').value = spo2; if(et) el('vETCO2').value = et;
+
+      if(prevRhythm !== state.rhythm || prevPulse !== state.pulse){ log(`<b>Monitor update</b>: rhythm ${prevRhythm} → <b>${state.rhythm}</b>; pulse ${prevPulse? 'yes':'no'} → <b>${state.pulse? 'yes':'no'}</b>. Plan refreshed.`); }
+
+      if(state.scenario==='arrest'){
+        if(state.pulse){ log('<b>Pulse detected</b>. Transitioning to Post‑ROSC.'); state.scenario='postROSC'; }
+        else if(state.rhythm==='vfvt'){ log('Shockable rhythm confirmed (VF/pVT).'); }
+        else { log('Non‑shockable rhythm confirmed (PEA/Asystole).'); }
+      }
+
+      clearPrompt(); setHeader(); renderRecs();
+    }
+
+    function applyModal(){
+      const prevRhythm = state.rhythm; const prevPulse = state.pulse;
+      if(state.modal.rhythm) state.rhythm = state.modal.rhythm;
+      if(state.modal.pulse!=null) state.pulse = (state.modal.pulse==='yes');
+      hideModal();
+      if(prevRhythm !== state.rhythm || prevPulse !== state.pulse){ log(`<b>Monitor update</b>: rhythm ${prevRhythm} → <b>${state.rhythm}</b>; pulse ${prevPulse? 'yes':'no'} → <b>${state.pulse? 'yes':'no'}</b>. Plan refreshed.`); }
+      if(state.scenario==='arrest' && state.pulse){ log('<b>Pulse detected</b>. Transitioning to Post‑ROSC.'); state.scenario='postROSC'; }
+      setHeader(); renderRecs();
+    }
+
+    function n(v){ const x=parseFloat(v); return isNaN(x)? null : x; }
+
+    // ===== Controls =====
+    el('start').addEventListener('click',()=>{ stopAll(); state.scenario = el('scenario').value; startCycle(); promptInitial(); renderRecs(); });
+    el('stop').addEventListener('click', stopAll);
+    el('submit').addEventListener('click', applyPrompt);
+    el('skip').addEventListener('click', ()=>{ clearPrompt(); renderRecs(); });
+
+    el('btnCPR').addEventListener('click', ()=>{ if(!state.running) startCycle(); else { state.cycleTimer=120; setHeader(); log('CPR cycle restarted (2 min).'); } });
+    el('btnRhythm').addEventListener('click', promptRhythmModal);
+    el('btnShock').addEventListener('click', deliverShock);
+    el('btnEpi').addEventListener('click', giveEpi);
+    el('btnAmio').addEventListener('click', giveAmio);
+    el('btnBicarb').addEventListener('click', giveBicarb);
+    el('btnCalcium').addEventListener('click', giveCalcium);
+    el('btnROSC').addEventListener('click', ()=>{ state.scenario='postROSC'; log('<b>ROSC marked</b>. Switching to post‑ROSC care.'); renderRecs(); });
+
+    el('metStart').addEventListener('click', metronomeStart);
+    el('metStop').addEventListener('click', metronomeStop);
+
+    // Modal quick options
+    document.querySelectorAll('.opt[data-r]').forEach(b=> b.addEventListener('click',()=>{ document.querySelectorAll('.opt[data-r]').forEach(x=>x.style.outline='none'); b.style.outline='2px solid var(--accent)'; state.modal.rhythm = b.dataset.r; }));
+    document.querySelectorAll('.opt[data-p]').forEach(b=> b.addEventListener('click',()=>{ document.querySelectorAll('.opt[data-p]').forEach(x=>x.style.outline='none'); b.style.outline='2px solid var(--accent)'; state.modal.pulse = b.dataset.p; }));
+    el('modalSubmit').addEventListener('click', applyModal);
+    el('modalClose').addEventListener('click', hideModal);
+
+    // Initial render
+    setHeader(); renderRecs();
+  </script>
+</body>
+</html>
